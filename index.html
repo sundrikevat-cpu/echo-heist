@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Echo Heist</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#10222b">
+<style>
+:root{--bg:#cfdcda;--floor:#f5faf9;--ink:#10222b;--you:#0a6fe8;--echo:#d9356a;--gem:#00896b;--gold:#b97700;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root{--bg:#050d11;--floor:#0f242c;--ink:#e6f6f4;--you:#4cc3ff;--echo:#ff5c8a;--gem:#3ee6b0;--gold:#ffc23d;color-scheme:dark}}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--bg)}
+canvas{display:block;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Echo Heist game"></canvas>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+const touch=matchMedia('(pointer:coarse)').matches,keys={},C={};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+let W,H,sc,ox,oy,p,t,rec,echoes,gem,bits,score,gems,charge,dashT,freeze,state='ready',overAt,newBest,drag,time=0,best=0,sound=true,ac;
+try{best=+localStorage.getItem('echoHeistBest')||0}catch(e){}
+
+function fit(){
+  const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;
+  cv.width=r.width*d;cv.height=r.height*d;
+  sc=Math.min(r.width/W,r.height/H);ox=(r.width-W*sc)/2;oy=(r.height-H*sc)/2;
+  g.setTransform(d*sc,0,0,d*sc,d*ox,d*oy);
+}
+function reset(){
+  [W,H]=innerWidth>=innerHeight?[800,450]:[450,800];
+  p={x:W/2,y:H/2};t={...p};rec=[];echoes=[];bits=[];drag=null;
+  score=gems=charge=dashT=freeze=0;newGem();fit();
+}
+function newGem(){
+  let n=0;
+  do gem={x:30+Math.random()*(W-60),y:70+Math.random()*(H-180)};while(dist(gem,p)<150&&++n<50);
+  gem.gold=(gems+1)%5===0;
+}
+function beep(f,len=.1){
+  if(!sound)return;
+  try{
+    ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume();
+    const o=ac.createOscillator(),v=ac.createGain(),n=ac.currentTime;
+    o.type='triangle';o.frequency.value=f;v.gain.setValueAtTime(.12,n);v.gain.exponentialRampToValueAtTime(.001,n+len);
+    o.connect(v).connect(ac.destination);o.start(n);o.stop(n+len);
+  }catch(e){}
+}
+function burst(q,c){
+  for(let i=0;i<16;i++){const a=i/16*6.283,s=1+Math.random()*3;bits.push({x:q.x,y:q.y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:30,c})}
+}
+function dash(){if(state==='play'&&charge>=100){charge=0;dashT=32;beep(700,.3)}}
+function act(){
+  if(state==='ready'){state='play';beep(440);return true}
+  if(state==='over'){if(performance.now()-overAt>600){reset();state='play'}return true}
+  return false;
+}
+function die(){
+  state='over';overAt=performance.now();burst(p,C.you);beep(90,.5);
+  newBest=score>best;
+  if(newBest){best=score;try{localStorage.setItem('echoHeistBest',best)}catch(e){}}
+}
+function tick(){
+  time++;
+  bits.forEach(b=>{b.x+=b.vx;b.y+=b.vy;b.life--});bits=bits.filter(b=>b.life>0);
+  if(state!=='play')return;
+  const kx=!!(keys.ArrowRight||keys.KeyD)-!!(keys.ArrowLeft||keys.KeyA),ky=!!(keys.ArrowDown||keys.KeyS)-!!(keys.ArrowUp||keys.KeyW);
+  if(kx||ky)t={x:p.x+kx*40,y:p.y+ky*40};
+  const dx=t.x-p.x,dy=t.y-p.y,d=Math.hypot(dx,dy),step=Math.min(d,dashT>18?11:4.6);
+  if(d>0){p.x=clamp(p.x+dx/d*step,12,W-12);p.y=clamp(p.y+dy/d*step,12,H-12)}
+  rec.push({x:p.x,y:p.y});if(rec.length>900)rec.shift();
+  if(dashT)dashT--;if(freeze)freeze--;
+  for(let i=echoes.length-1;i>=0;i--){
+    const e=echoes[i];
+    if(e.wait){e.wait--;continue}
+    if(!freeze){
+      if(e.i+e.dir<0||e.i+e.dir>=e.path.length)e.dir*=-1;
+      e.i=clamp(e.i+e.dir,0,e.path.length-1);
+    }
+    const q=e.path[e.i],gap=dist(p,q);
+    if(gap<19){
+      if(!dashT)return die();
+      echoes.splice(i,1);score+=3;burst(q,C.echo);beep(180,.2);
+    }else if(gap<46)charge=Math.min(100,charge+1.2);
+  }
+  if(dist(p,gem)<24){
+    gems++;score++;charge=Math.min(100,charge+10);burst(gem,gem.gold?C.gold:C.gem);
+    if(gem.gold){freeze=180;beep(990,.35)}else beep(520+gems*12);
+    echoes.push({path:rec,i:0,dir:1,wait:90});rec=[];
+    if(echoes.length>14)echoes.shift();
+    newGem();
+  }
+}
+function text(s,x,y,size,col,align='center'){g.font=`${size>24?800:600} ${size}px system-ui,sans-serif`;g.textAlign=align;g.fillStyle=col;g.fillText(s,x,y)}
+function dot(q,r,col){g.fillStyle=col;g.beginPath();g.arc(q.x,q.y,r,0,7);g.fill()}
+function ring(q,r,col,part,w){g.strokeStyle=col;g.lineWidth=w;g.beginPath();g.arc(q.x,q.y,r,-1.571,-1.571+part*6.283);g.stroke()}
+function thief(q,col){
+  dot(q,12,col);g.fillStyle='#10161c';g.fillRect(q.x-12,q.y-6,24,7);
+  dot({x:q.x-4,y:q.y-2.5},2,'#fff');dot({x:q.x+4,y:q.y-2.5},2,'#fff');
+}
+function draw(){
+  const css=getComputedStyle(document.documentElement);
+  for(const k of ['floor','ink','you','echo','gem','gold'])C[k]=css.getPropertyValue('--'+k);
+  g.save();g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,cv.width,cv.height);g.restore();
+  g.fillStyle=C.floor;g.fillRect(0,0,W,H);
+  g.globalAlpha=.06;g.fillStyle=C.ink;
+  for(let x=0;x<W;x+=50)for(let y=0;y<H;y+=50)if((x+y)%100===0)g.fillRect(x,y,50,50);
+  g.globalAlpha=1;
+  const r=12+Math.sin(time/10)*2;
+  g.fillStyle=gem.gold?C.gold:C.gem;g.beginPath();g.moveTo(gem.x,gem.y-r-3);g.lineTo(gem.x+r,gem.y);g.lineTo(gem.x,gem.y+r+3);g.lineTo(gem.x-r,gem.y);g.fill();
+  echoes.forEach(e=>{
+    g.globalAlpha=.25;
+    for(let k=1;k<5;k++){const o=e.path[e.i-e.dir*k*4];if(o&&!e.wait)dot(o,9-k,C.echo)}
+    g.globalAlpha=e.wait?(time%16<8?.2:.45):.85;
+    thief(e.path[e.i],freeze?C.gold:C.echo);
+    g.globalAlpha=1;
+  });
+  if(state!=='over'){thief(p,C.you);if(dashT)ring(p,18,C.you,1,3)}
+  bits.forEach(b=>{g.globalAlpha=b.life/30;dot(b,3,b.c)});g.globalAlpha=1;
+  text('Score '+score,16,30,22,C.ink,'left');text('Best '+best,16,52,15,C.ink,'left');
+  text(sound?'Sound on':'Sound off',W-16,28,15,C.ink,'right');
+  const b={x:W-48,y:H-48};
+  g.globalAlpha=.15;dot(b,32,C.ink);g.globalAlpha=1;
+  ring(b,32,charge>=100?C.gold:C.you,charge/100,6);
+  text('DASH',b.x,b.y+5,15,C.ink);
+  if(state==='play')return;
+  g.globalAlpha=.88;g.fillStyle=C.floor;g.fillRect(0,0,W,H);g.globalAlpha=1;
+  const m=W/2,y=H/2;
+  if(state==='ready'){
+    text('ECHO HEIST',m,y-95,44,C.you);
+    ['Steal gems. Every gem leaves an echo','that replays your own moves.','Graze echoes to charge your dash,','then smash right through them.'].forEach((l,i)=>text(l,m,y-45+i*26,18,C.ink));
+    text(touch?'Drag to move, tap DASH to dash':'Mouse or WASD to move, click or Space to dash',m,y+75,15,C.ink);
+    text(touch?'Tap to start':'Click to start',m,y+125,28,C.gem);
+  }else{
+    text('You caught yourself!',m,y-55,34,C.echo);
+    text('Score '+score,m,y,30,C.ink);
+    text(newBest?'New best!':'Score '+(best-score+1)+' more to beat your best',m,y+40,18,C.ink);
+    text(touch?'Tap to try again':'Click to try again',m,y+95,24,C.gem);
+  }
+}
+const pos=e=>{const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left-ox)/sc,y:(e.clientY-r.top-oy)/sc}};
+cv.addEventListener('pointerdown',e=>{
+  const q=pos(e),finger=e.pointerType==='touch';
+  if(q.x>W-110&&q.y<45){sound=!sound;return}
+  const started=act();
+  if(!finger){t=q;if(!started)dash()}
+  else if(!started&&(dist(q,{x:W-48,y:H-48})<50||!e.isPrimary))dash();
+  else{t={...p};drag={id:e.pointerId,...q}}
+});
+cv.addEventListener('pointermove',e=>{
+  const q=pos(e);
+  if(e.pointerType!=='touch')t=q;
+  else if(drag&&e.pointerId===drag.id){
+    t={x:clamp(t.x+(q.x-drag.x)*1.5,12,W-12),y:clamp(t.y+(q.y-drag.y)*1.5,12,H-12)};
+    drag={id:e.pointerId,...q};
+  }
+});
+const lift=e=>{if(drag&&e.pointerId===drag.id)drag=null};
+cv.addEventListener('pointerup',lift);cv.addEventListener('pointercancel',lift);
+addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('wheel',e=>e.preventDefault(),{passive:false});
+const moveKey=/^(Arrow\w+|Key[WASD])$/;
+addEventListener('keydown',e=>{
+  if(/^(Arrow|Space)/.test(e.code))e.preventDefault();
+  if(e.repeat)return;
+  if(e.code==='KeyM'){sound=!sound;return}
+  if(!moveKey.test(e.code)&&e.code!=='Space'&&e.code!=='Enter')return;
+  const started=act();keys[e.code]=true;
+  if(!started&&e.code==='Space')dash();
+});
+addEventListener('keyup',e=>{
+  keys[e.code]=false;
+  if(moveKey.test(e.code)&&!Object.keys(keys).some(k=>moveKey.test(k)&&keys[k]))t={...p};
+});
+addEventListener('blur',()=>{for(const k in keys)keys[k]=false});
+addEventListener('resize',()=>state==='ready'?reset():fit());
+let last=performance.now(),acc=0;
+function loop(now){
+  acc+=Math.min(now-last,100);last=now;
+  while(acc>=1000/60){tick();acc-=1000/60}
+  draw();requestAnimationFrame(loop);
+}
+reset();requestAnimationFrame(loop);
+</script>
+<script>if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));}</script>
+</body>
+</html>

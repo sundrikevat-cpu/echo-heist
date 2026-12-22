@@ -1,0 +1,12 @@
+{
+  "id": "./",
+  "name": "Echo Heist",
+  "short_name": "Echo Heist",
+  "description": "Play Echo Heist, a quick browser game.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#cfdcda",
+  "theme_color": "#10222b"
+}
